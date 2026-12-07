@@ -137,6 +137,14 @@ body{color:var(--ink)}
 .ocline .btn.link{padding-bottom:9px}
 @media (max-width:640px){.ocline{grid-template-columns:1fr auto}.ocline label:first-child{grid-column:1/-1}}
 table.rt td{white-space:normal}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin:10px 0}
+.slot{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:10px 12px;font:inherit;text-align:left;cursor:pointer;color:var(--ink)}
+.slot:hover{border-color:var(--muted)}
+.slot[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:var(--brand-ink);font-weight:700}
+.slot[aria-pressed="true"]::before{content:"\2713  "}
+.slot:disabled{cursor:not-allowed;background:var(--sunk);color:var(--muted)}
+.slot .sm{display:block;font-size:12px;font-weight:600}
+.avtext{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:8px;width:100%}
 @media (max-width:640px){
  .ig-cols{display:none}
  .iline{grid-template-columns:1fr auto;}
@@ -247,9 +255,10 @@ function render(){
   const id=who.value,out=document.getElementById("out");
   if(!id){out.innerHTML="";return;}
   if(TAB==="invoice"){out.innerHTML=tabBar()+renderInvoice(id);bindTabs();bindInv();return;}
+  if(TAB==="avail"&&hasPlan()){out.innerHTML=tabBar()+renderAvail(id);bindTabs();bindAvail(id);return;}
   const name=(SNAP.instructors.find(i=>i.id===id)||{}).name||"";
   const as=SNAP.assignments[id]||[],ss=SNAP.sessions[id]||[];
-  if(!as.length){out.innerHTML=`<div class="empty">You don't have any assignments yet.</div>`;return;}
+  if(!as.length){out.innerHTML=tabBar()+`<div class="empty">You don't have any assignments yet.</div>`;bindTabs();return;}
   const allVer=hsh(as.map(a=>a.ver).join("#"));
   const card=a=>`<div class="panel"><div class="row"><div>${a.kind==="cover"?`<span class="flag">Coverage</span>`:`<span class="chip t-${a.type}">${TYPES[a.type]}</span>`}<div class="title">${esc(a.label)}</div><div class="detail">${esc(a.detail)}</div></div>
     <div class="btns"><a class="btn" target="_blank" rel="noopener" href="${esc(replyLink(name,a.key,a.label,a.ver,"Works for me"))}">Works for me</a><a class="btn" target="_blank" rel="noopener" href="${esc(replyLink(name,a.key,a.label,a.ver,"Doesn't work"))}">Doesn't work</a></div></div></div>`;
@@ -451,7 +460,7 @@ const inits=s=>String(s||"").split(/[\s-]+/).filter(Boolean).map(w=>w[0]).join("
 const lsGet=k=>{try{return JSON.parse(localStorage.getItem(k)||"null");}catch(_){return null;}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(_){}};
 
-let TAB=/invoice/i.test(location.hash)?"invoice":"schedule",INVID="",IM="",IE=null,IP=null,IMSG="",DLIB=null;
+let TAB=/invoice/i.test(location.hash)?"invoice":/avail/i.test(location.hash)?"avail":"schedule",INVID="",IM="",IE=null,IP=null,IMSG="",DLIB=null;
 
 function expected(id,m){
   const name=nameOf(id),own=SNAP.sessions[id]||[];
@@ -660,7 +669,50 @@ function bindInv(){
   });
 }
 function setQ(k,n){const e=expected(IE.id,IE.m).q[k];if(n===e)delete IE.q[k];else IE.q[k]=n;saveEdits();refreshCalc();}
-function tabBar(){return `<div class="viewtabs" role="tablist" aria-label="Page section"><button role="tab" data-tab="schedule" aria-selected="${TAB==="schedule"}">Schedule</button><button role="tab" data-tab="invoice" aria-selected="${TAB==="invoice"}">Monthly invoice</button></div>`;}
+/* ---------- next cohort availability ---------- */
+const hasPlan=()=>!!(SNAP.plan&&(SNAP.plan.slots||[]).length);
+const AV={};
+const planKey=()=>{const p=SNAP.plan;return p.label+"|"+p.start+"|"+(p.slots||[]).join(",")+"|"+(p.mus||[]).join(",");};
+const slotL=k=>{const[d,t]=k.split("@");return d+" "+tl(t)+" ET / "+tl(pt(t))+" PT";};
+function avState(id){
+  if(!AV[id]){let s=null;try{s=JSON.parse(localStorage.getItem("attunify-avail-"+id)||"null");}catch(_){}
+    AV[id]=s&&s.plan===planKey()?s:{plan:planKey(),w:[],mu:[],max:2,nt:""};}
+  return AV[id];
+}
+function avSave(id){try{localStorage.setItem("attunify-avail-"+id,JSON.stringify(AV[id]));}catch(_){}}
+function avEnc(o){const b=new TextEncoder().encode(JSON.stringify(o));let s="";b.forEach(v=>s+=String.fromCharCode(v));return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function avText(id){
+  const p=SNAP.plan,s=avState(id),name=(SNAP.instructors.find(i=>i.id===id)||{}).name||"";
+  const own=(p.own||{})[id]||[];
+  const w=p.slots.filter(k=>s.w.includes(k)&&!own.includes(k)),mu=(p.mus||[]).filter(k=>s.mu.includes(k));
+  const code=avEnc({v:1,i:id,nm:name,w,mu,max:+s.max||0,nt:String(s.nt||"").trim(),at:new Date().toISOString()});
+  return [`${p.label} availability`,`Instructor: ${name}`,"","Weekly times I could cover:",...(w.length?w.map(k=>"- "+slotL(k)):["- None"]),`Most weekly classes I'd take: ${s.max}`,"","Rotating makeup times I could host:",...(mu.length?mu.map(k=>"- "+slotL(k)):["- None"]),...(String(s.nt||"").trim()?["","Notes: "+String(s.nt).trim()]:[]),"",`Ref AVL1.${code}.END`].join("\n");
+}
+const avMail=id=>`mailto:${CONTACT}?subject=${encodeURIComponent(SNAP.plan.label+" availability: "+((SNAP.instructors.find(i=>i.id===id)||{}).name||""))}&body=${encodeURIComponent(avText(id))}`;
+function renderAvail(id){
+  const p=SNAP.plan,s=avState(id);const own=(p.own||{})[id]||[];const mus=p.mus||[];
+  const btn=(col,k)=>`<button class="slot" aria-pressed="${s[col].includes(k)}" data-av="${col}" data-k="${esc(k)}">${esc(slotL(k))}</button>`;
+  return `<div class="panel"><h2 style="margin-top:0">${esc(p.label)} availability</h2>
+  <p style="margin:0 0 8px">Weekly supervision for ${esc(p.label)} starts the week of ${esc(dl(p.start))} and runs for 16 weeks. Pick every weekly time you could cover and every makeup time you could host. The more you pick, the easier it is to give everyone a class.</p>
+  ${own.length?`<div class="status warn">Your ${esc(p.p2)} group${own.length>1?"s":""} at ${own.map(k=>esc(slotL(k))).join(" and ")} ${own.length>1?"move":"moves"} to monthly supervision at the same day and time starting ${esc(ml(p.supStart))}, for ${p.supMonths||8} months. Each group splits in two: group A meets in the 3rd week of the month and group B in the 4th week. Because that time is taken two weeks a month, it isn't available to you for ${esc(p.label)}.</div>`:""}</div>
+  <div class="panel"><h3 style="margin:0 0 4px">Weekly supervision, ${esc(p.label)}</h3><div class="small">Pick all that work.</div>
+  <div class="slots">${p.slots.map(k=>own.includes(k)?`<button class="slot" disabled>${esc(slotL(k))}<span class="sm">Your monthly supervision time</span></button>`:btn("w",k)).join("")}</div>
+  <label class="f">Most weekly classes you'd take<select id="avmax">${[1,2,3].map(n=>`<option${+s.max===n?" selected":""}>${n}</option>`).join("")}</select></label></div>
+  ${mus.length?`<div class="panel"><h3 style="margin:0 0 4px">Rotating monthly makeup</h3><div class="small">Instead of a makeup for each class, ${esc(p.label)} will have one or two monthly makeup sessions that anyone in the cohort can join if they miss a class. Hosts rotate month to month. Pick every time you could host. We'll use the one or two times with the most availability.</div>
+  <div class="slots">${mus.map(k=>btn("mu",k)).join("")}</div></div>`:""}
+  <div class="panel"><label class="f" style="max-width:none">Anything else we should know<textarea id="avnt" class="avtext" rows="3">${esc(s.nt||"")}</textarea></label></div>
+  <div class="panel"><div class="btns"><a class="btn primary" id="avsend" target="_blank" rel="noopener" href="${esc(avMail(id))}">Email my availability</a><button class="btn" id="avcopy">Copy instead</button></div>
+  <div class="small" style="margin-top:8px">This opens an email to ${CONTACT} with your choices filled in. Just press send. If no email opens, click Copy instead and paste it into an email to ${CONTACT}. Your picks stay saved in this browser, so you can come back and send an update.</div>
+  <div id="avmsg" class="status ok" hidden></div></div>`;
+}
+function bindAvail(id){
+  const s=avState(id);const upd=()=>{avSave(id);const a=document.getElementById("avsend");if(a)a.href=avMail(id);};
+  document.querySelectorAll("[data-av]").forEach(b=>b.onclick=()=>{const arr=s[b.dataset.av],k=b.dataset.k,i=arr.indexOf(k);i<0?arr.push(k):arr.splice(i,1);b.setAttribute("aria-pressed",String(i<0));upd();});
+  const mx=document.getElementById("avmax");if(mx)mx.onchange=()=>{s.max=+mx.value;upd();};
+  const nt=document.getElementById("avnt");if(nt)nt.oninput=()=>{s.nt=nt.value;upd();};
+  const cp=document.getElementById("avcopy");if(cp)cp.onclick=async()=>{const m=document.getElementById("avmsg");const t=avText(id);try{await navigator.clipboard.writeText(t);m.textContent=`Copied. Paste it into an email to ${CONTACT}.`;}catch(_){m.textContent=`Couldn't copy here. Use Email my availability, or select and copy this:\n\n`+t;m.style.whiteSpace="pre-wrap";}m.hidden=false;};
+}
+function tabBar(){return `<div class="viewtabs" role="tablist" aria-label="Page section"><button role="tab" data-tab="schedule" aria-selected="${TAB==="schedule"}">Schedule</button><button role="tab" data-tab="invoice" aria-selected="${TAB==="invoice"}">Monthly invoice</button>${hasPlan()?`<button role="tab" data-tab="avail" aria-selected="${TAB==="avail"}">${esc(SNAP.plan.label)} availability</button>`:""}</div>`;}
 function bindTabs(){document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{TAB=b.dataset.tab;IMSG="";render();window.scrollTo(0,0);});}
 
 render();
